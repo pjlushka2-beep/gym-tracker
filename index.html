@@ -81,6 +81,24 @@ details summary{cursor:pointer;color:var(--link);list-style:none}
 details summary::-webkit-details-marker{display:none}
 .notice{background:rgba(232,131,58,.12);border-radius:12px;padding:10px 12px;font-size:14px;margin:8px 0}
 .datein{max-width:170px;padding:6px 8px}
+select{-webkit-appearance:menulist;appearance:auto}
+.why{margin-top:2px}
+.goal{margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(46,158,79,.12);color:var(--good);font-size:14px;font-weight:600}
+.goal:empty{display:none}
+.restbar{position:fixed;left:0;right:0;bottom:0;z-index:7;padding:0 10px calc(8px + env(safe-area-inset-bottom))}
+.restbar.above{bottom:66px}
+.rb{max-width:616px;margin:0 auto;background:var(--card);border:1px solid var(--sep);border-radius:14px;box-shadow:0 4px 18px rgba(0,0,0,.2);overflow:hidden}
+.rb-in{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px}
+.rb-l{flex:1;min-width:0}
+.rb-lbl{font-size:12px;color:var(--hint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rb-t{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
+.rb-in button{padding:9px 10px;background:var(--bg);color:var(--text);font-weight:600;min-width:48px}
+.rb-p{height:4px;background:var(--sep)}
+.rb-p i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s linear}
+.rb.done{border-color:var(--good)}
+.rb.done .rb-t{color:var(--good);font-size:19px}
+.rb.done .rb-p i{background:var(--good)}
+body.resting #app{padding-bottom:calc(170px + env(safe-area-inset-bottom))}
 </style>
 </head>
 <body>
@@ -176,7 +194,15 @@ function hid(name) {
   for (const c of name.toLowerCase().replace(/ё/g, 'е').trim()) h = ((h << 5) + h + c.charCodeAt(0)) >>> 0;
   return 'x' + h.toString(36);
 }
-const E = (name, sets, min, max, step, bw) => ({ id: hid(name), name, sets, min, max, step, bw: !!bw });
+// Rest between sets, seconds: heavy compound lifts rest longer than isolation work.
+const REST = { 'Жим лёжа': 150, 'Жим гантелей на наклонной': 120, 'Брусья': 120, 'Бабочка': 75, 'Тяга штанги в наклоне': 150, 'Подтягивания': 120, 'Тяга гантели одной рукой': 90, 'Тяга горизонтального блока': 90, 'Присед': 180, 'Румынская тяга': 150, 'Жим ногами': 120, 'Выпады': 90, 'Икры': 60, 'Жим стоя': 150, 'Махи в стороны': 60, 'Махи в наклоне': 60, 'Шраги': 75, 'Бицепс стоя': 90, 'Молотки': 75, 'Жим узким хватом': 120, 'Французский жим': 90, 'Разгибания на блоке': 60, 'Жим гантелей сидя': 120, 'Тяга верхнего блока': 90, 'Становая тяга': 180, 'Сгибания ног': 75 };
+const defRest = min => min <= 6 ? 150 : min <= 8 ? 120 : min <= 11 ? 90 : 60;
+function restOf(e) {
+  if (!e) return 90;
+  if (e.rest != null) return e.rest;
+  return REST[e.name] || defRest(e.min);
+}
+const E = (name, sets, min, max, step, bw) => ({ id: hid(name), name, sets, min, max, step, bw: !!bw, rest: REST[name] || defRest(min) });
 const TEMPLATES = [
   { key: 'split5', title: 'Сплит на 5 дней', desc: 'Каждая группа мышц раз в неделю: грудь, спина, ноги, плечи, руки.', days: [
     { name: 'Грудь', ex: [E('Жим лёжа', 4, 6, 10, 2.5), E('Жим гантелей на наклонной', 3, 8, 12, 2), E('Брусья', 3, 8, 12, 2.5, 1), E('Бабочка', 3, 10, 15, 2.5)] },
@@ -214,6 +240,8 @@ const isoDate = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2
 const today = () => isoDate(new Date());
 const fmtD = d => new Date(d + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
 const fmtDL = d => new Date(d + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', weekday: 'short' });
+const fmtSec = s => Math.floor(s / 60) + ':' + pad2(Math.floor(s % 60));
+const restLabel = s => !s ? 'без таймера' : s < 60 ? s + ' сек' : Math.floor(s / 60) + ' мин' + (s % 60 ? ' ' + (s % 60) + ' сек' : '');
 const parseNum = s => {
   if (s == null) return null;
   const t = String(s).replace(',', '.').replace(/\s/g, '');
@@ -268,6 +296,13 @@ function setsText(ex, sets) {
   if (ws.every(x => x === ws[0])) return wTxt(ex, ws[0]) + ': ' + sets.map(x => x[1]).join('·');
   return sets.map(x => (ex && ex.bw ? (x[0] > 0 ? '+' + fmtN(x[0]) : 'св') : fmtN(x[0])) + '×' + x[1]).join(', ');
 }
+// Why this plan: what happened last time and what it takes to add weight.
+function whyText(ex, p) {
+  const last = setsText(ex, p.last.sets);
+  if (p.up) return (ex.step ? 'Вес +' + fmtN(ex.step) + ' кг' : 'Цель выполнена') + ': в прошлый раз (' + fmtD(p.last.d) + ') ' + last + ' — верх диапазона во всех подходах';
+  const next = ex.step ? ' — дальше ' + wTxt(ex, round(p.w + ex.step)) : ' — цель выполнена';
+  return 'Прошлый раз (' + fmtD(p.last.d) + '): ' + last + '. Сделаешь ' + ex.sets + '×' + ex.max + next;
+}
 function bestE1(ex, h) {
   let b = 0;
   for (const s of h) for (const [w, r] of s.sets) b = Math.max(b, e1(ex, w, r));
@@ -321,6 +356,7 @@ function render() {
   }
   if (s === 'workout') refreshClosingGuard();
   else if (inTG && ver('6.2')) tg.disableClosingConfirmation();
+  if (s !== 'workout' && rest.on) stopRest();
 }
 
 function vOnboard() {
@@ -385,6 +421,19 @@ function draftHasReps(dr) {
   for (const id in dr.ex) for (const row of dr.ex[id]) if (parseNum(row[1])) return true;
   return false;
 }
+// Live check during the workout: the same rule as planFor, applied to the sets typed so far.
+function goalHtml(e) {
+  const dr = st.draft;
+  if (!e || !dr || !dr.ex[e.id] || !e.step) return '';
+  const p = planFor(e);
+  const rows = dr.ex[e.id].map(([w, r]) => [parseNum(w), parseNum(r)]).filter(([, r]) => r != null && r > 0)
+    .map(([w, r]) => [w == null ? (p ? p.w : 0) : round(w), Math.round(r)]);
+  if (!rows.length) return '';
+  const w = Math.max(...rows.map(x => x[0]));
+  const atW = rows.filter(x => x[0] === w);
+  if (atW.length < e.sets || Math.min(...atW.map(x => x[1])) < e.max) return '';
+  return '🎯 Цель выполнена — в следующий раз ' + esc(wTxt(e, round(w + e.step)));
+}
 function vWorkout() {
   const day = curDay();
   if (!day) return '<div class="empty">День не найден</div>';
@@ -395,16 +444,18 @@ function vWorkout() {
   for (const e of day.ex) {
     const p = planFor(e);
     const rows = dr.ex[e.id] || (dr.ex[e.id] = []);
+    const rs = restOf(e);
     html += `<div class="card">
-      <div class="ex-name">${esc(e.name)}</div>
-      <div class="plan ${p && p.up ? 'up' : ''}">${esc(planText(e, p))}</div>
-      ${p ? `<div class="hint small">Прошлый раз (${fmtD(p.last.d)}): ${esc(setsText(e, p.last.sets))}</div>` : ''}
+      <div class="row between"><div class="ex-name">${esc(e.name)}</div>${rs ? `<span class="pill tap" data-a="restNow" data-v="${e.id}">⏱ ${fmtSec(rs)}</span>` : ''}</div>
+      <div class="plan ${p && p.up ? 'up' : ''}">${p ? 'Сегодня: ' : ''}${esc(planText(e, p))}</div>
+      ${p ? `<div class="hint small why">${esc(whyText(e, p))}</div>` : ''}
       <div class="sets-hdr"><span>#</span><span>${e.bw ? 'доп. вес, кг' : 'вес, кг'}</span><span></span><span>повторы</span></div>
       ${rows.map((row, i) => `<div class="set"><span class="n">${i + 1}</span>
         <input inputmode="decimal" autocomplete="off" data-set="${e.id}|${i}|0" value="${esc(row[0])}" placeholder="${p ? esc(fmtN(p.w)) : '—'}">
         <span class="x">×</span>
         <input inputmode="numeric" autocomplete="off" data-set="${e.id}|${i}|1" value="${esc(row[1])}" placeholder="${p ? p.r : e.min + '–' + e.max}" class="${parseNum(row[1]) ? 'done' : ''}">
       </div>`).join('')}
+      <div class="goal" data-goal="${e.id}">${goalHtml(e)}</div>
       <div class="row between"><button class="ghost" data-a="addSet" data-v="${e.id}">+ подход</button>
       ${rows.length ? `<button class="ghost danger" data-a="rmSet" data-v="${e.id}">− подход</button>` : ''}</div>
     </div>`;
@@ -431,6 +482,101 @@ function refreshClosingGuard() {
   if (!inTG || !ver('6.2')) return;
   if (draftHasReps(st.draft)) tg.enableClosingConfirmation(); else tg.disableClosingConfirmation();
 }
+
+// ----- rest timer: starts when a set gets its reps; counts by end time, so it stays right after the phone sleeps -----
+const rest = { on: false, done: false, end: 0, total: 0, name: '', tick: null, hideAt: 0, lock: null };
+const restEl = document.createElement('div');
+restEl.className = 'restbar';
+restEl.hidden = true;
+restEl.innerHTML = '<div class="rb"><div class="rb-in"><div class="rb-l"><div class="rb-lbl"></div><div class="rb-t"></div></div>'
+  + '<button data-r="-15">−15</button><button data-r="15">+15</button><button data-r="x" aria-label="Закрыть таймер">✕</button></div>'
+  + '<div class="rb-p"><i></i></div></div>';
+document.body.appendChild(restEl);
+const rbBox = restEl.firstChild, rbLbl = restEl.querySelector('.rb-lbl'), rbTime = restEl.querySelector('.rb-t'), rbBar = restEl.querySelector('.rb-p i');
+const rbAdj = [...restEl.querySelectorAll('[data-r="-15"], [data-r="15"]')];
+let audio = null;
+function unlockAudio() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!audio && AC) audio = new AC();
+    if (audio && audio.state === 'suspended') audio.resume();
+  } catch (e) { /* no sound */ }
+}
+function beep() {
+  try {
+    if (!audio || audio.state !== 'running') return;
+    const t0 = audio.currentTime + 0.02;
+    for (const dt of [0, 0.25]) {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = 880;
+      g.gain.setValueAtTime(0.0001, t0 + dt);
+      g.gain.exponentialRampToValueAtTime(0.3, t0 + dt + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.18);
+      o.connect(g);
+      g.connect(audio.destination);
+      o.start(t0 + dt);
+      o.stop(t0 + dt + 0.2);
+    }
+  } catch (e) { /* ignore */ }
+}
+async function keepAwake(on) {
+  try {
+    if (on) { if (navigator.wakeLock && (!rest.lock || rest.lock.released)) rest.lock = await navigator.wakeLock.request('screen'); }
+    else if (rest.lock) { const l = rest.lock; rest.lock = null; await l.release(); }
+  } catch (e) { /* not supported or not allowed */ }
+}
+function startRest(ex) {
+  const sec = restOf(ex);
+  if (!sec || st.screen !== 'workout') return;
+  Object.assign(rest, { on: true, done: false, total: sec, end: Date.now() + sec * 1000, name: ex ? ex.name : '' });
+  keepAwake(true);
+  clearInterval(rest.tick);
+  rest.tick = setInterval(drawRest, 250);
+  drawRest();
+}
+function stopRest() {
+  rest.on = false;
+  rest.done = false;
+  clearInterval(rest.tick);
+  rest.tick = null;
+  keepAwake(false);
+  restEl.hidden = true;
+  document.body.classList.remove('resting');
+}
+function drawRest() {
+  if (!rest.on) return;
+  const now = Date.now();
+  const left = Math.max(0, Math.ceil((rest.end - now) / 1000));
+  if (!left && !rest.done) {
+    rest.done = true;
+    rest.hideAt = now + 20000;
+    haptic('success');
+    if (!inTG && navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    beep();
+    keepAwake(false);
+  }
+  if (rest.done && now > rest.hideAt) { stopRest(); return; }
+  restEl.hidden = false;
+  restEl.classList.toggle('above', !inTG);
+  document.body.classList.add('resting');
+  rbBox.classList.toggle('done', rest.done);
+  rbLbl.textContent = rest.done ? 'Отдых окончен' : 'Отдых · ' + rest.name;
+  rbTime.textContent = rest.done ? 'Следующий подход!' : fmtSec(left);
+  rbAdj.forEach(b => { b.hidden = rest.done; });
+  const pct = rest.done ? 100 : 100 * (1 - (rest.end - now) / (rest.total * 1000));
+  rbBar.style.width = Math.max(0, Math.min(100, pct)).toFixed(1) + '%';
+}
+restEl.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-r]');
+  if (!b) return;
+  if (b.dataset.r === 'x') { stopRest(); return; }
+  const d = +b.dataset.r;
+  rest.end = Math.max(Date.now(), rest.end + d * 1000);
+  rest.total = Math.max(1, rest.total + d);
+  drawRest();
+});
+document.addEventListener('pointerdown', unlockAudio, { passive: true });
+document.addEventListener('keydown', unlockAudio);
 let mainHandler = null;
 function updateMainButton() {
   if (!inTG) return;
@@ -529,7 +675,8 @@ function vProgress() {
 function helpCard() {
   return `<div class="card"><details><summary>Как считается прогресс?</summary>
   <p class="small">У каждого упражнения есть диапазон повторов, например 6–10. Если в прошлый раз во всех подходах ты сделал верх диапазона, вес растёт на шаг, а повторы начинаются снова с низа. Если нет — вес тот же, а цель на 1 повтор больше, чем в самом слабом подходе.</p>
-  <p class="small">«Рост» — насколько вырос расчётный максимум (вес × (1 + повторы / 30)) с первой тренировки.</p></details></div>`;
+  <p class="small">«Рост» — насколько вырос расчётный максимум (вес × (1 + повторы / 30)) с первой тренировки.</p>
+  <p class="small">Таймер отдыха запускается сам, когда вписываешь повторы в подход. Время отдыха для каждого упражнения меняется на вкладке «Программа».</p></details></div>`;
 }
 function vExercise() {
   const e = exById(st.exId) || { id: st.exId, name: exName(st.exId), sets: 3, min: 8, max: 12, step: 2.5 };
@@ -636,7 +783,7 @@ function vProgram() {
     html += `<div class="card"><input value="${esc(d.name)}" data-a2="dayName" data-v="${d.id}" style="font-weight:600;font-size:17px">`;
     for (const e of d.ex) {
       html += `<div class="item tap" data-a="editEx" data-v="${d.id}|${e.id}"><div><div class="bold">${esc(e.name)}</div>
-        <div class="hint small">${e.sets} × ${e.min}–${e.max} · шаг ${fmtN(e.step)} кг${e.bw ? ' · свой вес' : ''}</div></div><span class="chev">›</span></div>`;
+        <div class="hint small">${e.sets} × ${e.min}–${e.max} · шаг ${fmtN(e.step)} кг${e.bw ? ' · свой вес' : ''}${restOf(e) ? ' · отдых ' + fmtSec(restOf(e)) : ''}</div></div><span class="chev">›</span></div>`;
     }
     html += `<div class="row between"><button class="ghost" data-a="addEx" data-v="${d.id}">+ упражнение</button>
       <button class="ghost danger" data-a="delDay" data-v="${d.id}">Удалить день</button></div></div>`;
@@ -645,6 +792,9 @@ function vProgram() {
   <button class="ghost" data-a="switchTpl" style="margin:12px 4px">Выбрать другую программу</button>` + helpCard();
   return html;
 }
+const RESTS = [0, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300];
+const restOpts = r => (RESTS.includes(r) ? RESTS : [...RESTS, r].sort((a, b) => a - b))
+  .map(s => `<option value="${s}"${s === r ? ' selected' : ''}>${restLabel(s)}</option>`).join('');
 function vEditEx() {
   const ed = st.edit;
   const e = ed.ex;
@@ -655,6 +805,7 @@ function vEditEx() {
     <div><label class="f">Повторы от</label><input id="fMin" inputmode="numeric" value="${e.min}"></div>
     <div><label class="f">до</label><input id="fMax" inputmode="numeric" value="${e.max}"></div></div>
     <label class="f">Шаг прибавки веса, кг</label><input id="fStep" inputmode="decimal" value="${esc(fmtN(e.step))}">
+    <label class="f">Отдых между подходами</label><select id="fRest">${restOpts(restOf(e))}</select>
     <label class="toggle"><input type="checkbox" id="fBw" ${e.bw ? 'checked' : ''}><span>Со своим весом (брусья, подтягивания): вес — дополнительный</span></label>
   </div>
   <button class="block" data-a="saveEx">Сохранить</button>
@@ -677,6 +828,7 @@ const actions = {
     go(t.key === 'custom' ? 'program' : 'home');
   },
   openDay: el => openDay(el.dataset.v),
+  restNow: el => startRest(exById(el.dataset.v)),
   addSet(el) {
     const id = el.dataset.v;
     const rows = st.draft.ex[id];
@@ -739,7 +891,7 @@ const actions = {
     go('editex', true);
   },
   addEx(el) {
-    st.edit = { dayId: el.dataset.v, isNew: true, ex: { id: '', name: '', sets: 3, min: 8, max: 12, step: 2.5, bw: false } };
+    st.edit = { dayId: el.dataset.v, isNew: true, ex: { id: '', name: '', sets: 3, min: 8, max: 12, step: 2.5, bw: false, rest: 90 } };
     go('editex', true);
   },
   async saveEx() {
@@ -750,6 +902,7 @@ const actions = {
     const max = Math.round(parseNum(document.getElementById('fMax').value) || 0);
     const step = parseNum(document.getElementById('fStep').value);
     const bw = document.getElementById('fBw').checked;
+    const restSec = Math.max(0, parseInt(document.getElementById('fRest').value, 10) || 0);
     if (!name) return alertBox('Впиши название упражнения.');
     if (sets < 1 || sets > 12) return alertBox('Подходов должно быть от 1 до 12.');
     if (min < 1 || max < min || max > 100) return alertBox('Проверь диапазон повторов: «от» не больше «до».');
@@ -759,10 +912,10 @@ const actions = {
     if (ed.isNew) {
       let id = hid(name);
       if (day.ex.some(x => x.id === id)) id = id + Date.now().toString(36).slice(-3);
-      day.ex.push({ id, name, sets, min, max, step: round(step), bw });
+      day.ex.push({ id, name, sets, min, max, step: round(step), bw, rest: restSec });
     } else {
       const e = day.ex.find(x => x.id === ed.ex.id);
-      if (e) Object.assign(e, { name, sets, min, max, step: round(step), bw });
+      if (e) Object.assign(e, { name, sets, min, max, step: round(step), bw, rest: restSec });
     }
     await saveProgram();
     back();
@@ -809,12 +962,24 @@ app.addEventListener('input', ev => {
     const [id, i, j] = el.dataset.set.split('|');
     const rows = st.draft.ex[id];
     if (!rows || !rows[+i]) return;
+    const prev = rows[+i][+j];
     rows[+i][+j] = el.value;
+    if (+j === 0) {
+      // A new weight carries over to the next sets that were empty or had the same weight.
+      for (let k = +i + 1; k < rows.length; k++) {
+        if (rows[k][0] !== '' && rows[k][0] !== prev) break;
+        rows[k][0] = el.value;
+        const inp = app.querySelector('input[data-set="' + id + '|' + k + '|0"]');
+        if (inp) inp.value = el.value;
+      }
+    }
     if (+j === 1) {
       const filled = !!parseNum(el.value);
-      if (filled && !el.classList.contains('done')) haptic();
+      if (filled && !el.classList.contains('done')) { haptic(); startRest(exById(id)); }
       el.classList.toggle('done', filled);
     }
+    const goal = app.querySelector('[data-goal="' + id + '"]');
+    if (goal) goal.innerHTML = goalHtml(exById(id));
     scheduleDraftSave();
     refreshClosingGuard();
   } else if (el.dataset.a2 === 'date' && st.draft) {
@@ -830,7 +995,10 @@ app.addEventListener('change', ev => {
     if (d && v && v !== d.name) { d.name = v; saveProgram(); }
   }
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden && st.screen === 'workout') flushDraft(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && st.screen === 'workout') flushDraft();
+  if (!document.hidden && rest.on) { if (!rest.done) keepAwake(true); drawRest(); }
+});
 
 // ---------- start ----------
 async function init() {
