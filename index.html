@@ -99,6 +99,16 @@ select{-webkit-appearance:menulist;appearance:auto}
 .rb.done .rb-t{color:var(--good);font-size:19px}
 .rb.done .rb-p i{background:var(--good)}
 body.resting #app{padding-bottom:calc(170px + env(safe-area-inset-bottom))}
+.note{font-size:13px;color:var(--hint);margin-top:2px}
+.tools{margin-top:6px;font-size:13px;color:var(--hint);line-height:1.45}
+.tools b{color:var(--text);font-weight:600}
+.tools:empty{display:none}
+.stall{margin-top:8px;padding:9px 10px;border-radius:10px;background:rgba(232,131,58,.12);font-size:13px}
+.stall button{margin-top:6px;padding:7px 10px;font-size:14px}
+.iconbtn{background:transparent;color:var(--hint);padding:2px 4px;font-size:17px;line-height:1}
+.pill{white-space:nowrap}
+.stall.ok{background:rgba(46,158,79,.12)}
+textarea{font:inherit;font-size:16px;color:var(--text);background:var(--input);border:1px solid var(--sep);border-radius:10px;padding:9px 10px;width:100%;outline:none;resize:vertical;min-height:60px}
 </style>
 </head>
 <body>
@@ -202,7 +212,10 @@ function restOf(e) {
   if (e.rest != null) return e.rest;
   return REST[e.name] || defRest(e.min);
 }
-const E = (name, sets, min, max, step, bw) => ({ id: hid(name), name, sets, min, max, step, bw: !!bw, rest: REST[name] || defRest(min) });
+// Barbell weight for the plate calculator and warm-up sets (0 = dumbbells, machine or bodyweight).
+const BAR = { 'Жим лёжа': 20, 'Тяга штанги в наклоне': 20, 'Присед': 20, 'Румынская тяга': 20, 'Жим стоя': 20, 'Шраги': 20, 'Бицепс стоя': 20, 'Жим узким хватом': 20, 'Становая тяга': 20 };
+const barOf = e => !e ? 0 : e.bar != null ? e.bar : (BAR[e.name] || 0);
+const E = (name, sets, min, max, step, bw) => ({ id: hid(name), name, sets, min, max, step, bw: !!bw, rest: REST[name] || defRest(min), bar: BAR[name] || 0 });
 const TEMPLATES = [
   { key: 'split5', title: 'Сплит на 5 дней', desc: 'Каждая группа мышц раз в неделю: грудь, спина, ноги, плечи, руки.', days: [
     { name: 'Грудь', ex: [E('Жим лёжа', 4, 6, 10, 2.5), E('Жим гантелей на наклонной', 3, 8, 12, 2), E('Брусья', 3, 8, 12, 2.5, 1), E('Бабочка', 3, 10, 15, 2.5)] },
@@ -434,6 +447,67 @@ function goalHtml(e) {
   if (atW.length < e.sets || Math.min(...atW.map(x => x[1])) < e.max) return '';
   return '🎯 Цель выполнена — в следующий раз ' + esc(wTxt(e, round(w + e.step)));
 }
+
+// ----- barbell helpers: plates per side and warm-up sets -----
+const PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
+const platesOf = () => (st.program && Array.isArray(st.program.plates) && st.program.plates.length ? st.program.plates : PLATES);
+function plateSplit(w, bar) {
+  let rem = round((w - bar) / 2);
+  if (rem < 0) return null;
+  const side = [];
+  for (const p of [...platesOf()].sort((a, b) => b - a)) {
+    while (rem >= p - 1e-9) { side.push(p); rem = round(rem - p); }
+  }
+  return { side, exact: rem < 0.01, loaded: round(bar + 2 * side.reduce((s, p) => s + p, 0)) };
+}
+function warmupSets(w, bar) {
+  if (w < bar + 20) return [];
+  const pcts = w >= 100 ? [[0, 10], [0.4, 5], [0.6, 3], [0.75, 2], [0.9, 1]] : [[0, 10], [0.5, 5], [0.7, 3], [0.85, 2]];
+  const out = [];
+  for (const [pc, r] of pcts) {
+    const x = pc ? Math.max(bar, Math.round(w * pc / 2.5) * 2.5) : bar;
+    if (x >= w || (out.length && x <= out[out.length - 1][0])) continue;
+    out.push([x, r]);
+  }
+  return out;
+}
+// The weight the sets are loaded with right now: the heaviest typed weight, else the plan.
+function workWeight(e) {
+  const rows = (st.draft && st.draft.ex[e.id]) || [];
+  const ws = rows.map(r => parseNum(r[0])).filter(x => x != null && x > 0);
+  if (ws.length) return Math.max(...ws);
+  const p = planFor(e);
+  return p ? p.w : 0;
+}
+function toolsHtml(e) {
+  const bar = barOf(e);
+  const w = workWeight(e);
+  if (!bar || !w || e.bw) return '';
+  const lines = [];
+  const ps = plateSplit(w, bar);
+  if (!ps) lines.push('Вес меньше грифа (' + fmtN(bar) + ' кг)');
+  else if (!ps.side.length) lines.push('Пустой гриф ' + fmtN(bar) + ' кг');
+  else lines.push('На сторону: <b>' + ps.side.map(fmtN).join(' + ') + '</b>' + (ps.exact ? '' : ' (выйдет ' + fmtN(ps.loaded) + ' кг)') + ' · гриф ' + fmtN(bar));
+  const wu = warmupSets(w, bar);
+  if (wu.length) lines.push('Разминка: ' + wu.map(([x, r]) => (x === bar ? 'гриф' : fmtN(x)) + '×' + r).join(' · '));
+  return lines.join('<br>');
+}
+// Plateau: the same top weight three workouts in a row without more reps on it.
+function stallFor(e) {
+  const h = hist(e.id);
+  if (h.length < 3) return null;
+  const last = h.slice(-3);
+  const ws = last.map(s => Math.max(...s.sets.map(x => x[0])));
+  const w = ws[2];
+  if (!w || ws[0] !== w || ws[1] !== w) return null;
+  const reps = last.map(s => s.sets.filter(x => x[0] === w).reduce((a, x) => a + x[1], 0));
+  if (reps[2] > reps[0]) return null;
+  const p = planFor(e);
+  if (p && p.up) return null;
+  const step = e.step || 2.5;
+  const dw = round(Math.floor(w * 0.9 / step + 1e-9) * step);
+  return dw > 0 && dw < w ? { w, dw } : null;
+}
 function vWorkout() {
   const day = curDay();
   if (!day) return '<div class="empty">День не найден</div>';
@@ -445,10 +519,16 @@ function vWorkout() {
     const p = planFor(e);
     const rows = dr.ex[e.id] || (dr.ex[e.id] = []);
     const rs = restOf(e);
+    const stall = stallFor(e);
+    const deloaded = stall && workWeight(e) <= stall.dw;
     html += `<div class="card">
-      <div class="row between"><div class="ex-name">${esc(e.name)}</div>${rs ? `<span class="pill tap" data-a="restNow" data-v="${e.id}">⏱ ${fmtSec(rs)}</span>` : ''}</div>
-      <div class="plan ${p && p.up ? 'up' : ''}">${p ? 'Сегодня: ' : ''}${esc(planText(e, p))}</div>
+      <div class="row between"><div class="ex-name">${esc(e.name)}</div><div class="row">${rs ? `<span class="pill tap" data-a="restNow" data-v="${e.id}">⏱ ${fmtSec(rs)}</span>` : ''}<button class="iconbtn" data-a="editExW" data-v="${day.id}|${e.id}" aria-label="Настройки упражнения">✎</button></div></div>
+      ${e.note ? `<div class="note">📝 ${esc(e.note)}</div>` : ''}
+      <div class="plan ${p && p.up ? 'up' : ''}">${deloaded ? 'Сегодня (откат): ' + esc(wTxt(e, workWeight(e))) + ' · ' + e.sets + '×' + e.max : (p ? 'Сегодня: ' : '') + esc(planText(e, p))}</div>
       ${p ? `<div class="hint small why">${esc(whyText(e, p))}</div>` : ''}
+      ${stall && !deloaded ? `<div class="stall">Застой: три тренировки подряд ${esc(wTxt(e, stall.w))} без прибавки в повторах. Помогает откат: сбрось вес на 10% и набери заново — обычно через пару недель выходишь выше прежнего.<br><button class="sec" data-a="deload" data-v="${e.id}|${stall.dw}">Сбросить до ${esc(wTxt(e, stall.dw))}</button></div>` : ''}
+      ${deloaded ? `<div class="stall ok">Откат применён: сделай ${e.sets}×${e.max} чисто, дальше вес снова пойдёт вверх.</div>` : ''}
+      <div class="tools" data-tools="${e.id}">${toolsHtml(e)}</div>
       <div class="sets-hdr"><span>#</span><span>${e.bw ? 'доп. вес, кг' : 'вес, кг'}</span><span></span><span>повторы</span></div>
       ${rows.map((row, i) => `<div class="set"><span class="n">${i + 1}</span>
         <input inputmode="decimal" autocomplete="off" data-set="${e.id}|${i}|0" value="${esc(row[0])}" placeholder="${p ? esc(fmtN(p.w)) : '—'}">
@@ -676,7 +756,8 @@ function helpCard() {
   return `<div class="card"><details><summary>Как считается прогресс?</summary>
   <p class="small">У каждого упражнения есть диапазон повторов, например 6–10. Если в прошлый раз во всех подходах ты сделал верх диапазона, вес растёт на шаг, а повторы начинаются снова с низа. Если нет — вес тот же, а цель на 1 повтор больше, чем в самом слабом подходе.</p>
   <p class="small">«Рост» — насколько вырос расчётный максимум (вес × (1 + повторы / 30)) с первой тренировки.</p>
-  <p class="small">Таймер отдыха запускается сам, когда вписываешь повторы в подход. Время отдыха для каждого упражнения меняется на вкладке «Программа».</p></details></div>`;
+  <p class="small">Таймер отдыха запускается сам, когда вписываешь повторы в подход. Время отдыха для каждого упражнения меняется на вкладке «Программа».</p>
+  <p class="small">Для упражнений со штангой приложение подсказывает, какие блины вешать на каждую сторону, и разминочные подходы. Если три тренировки подряд на одном весе повторы не растут, предложит откат на 10%.</p></details></div>`;
 }
 function vExercise() {
   const e = exById(st.exId) || { id: st.exId, name: exName(st.exId), sets: 3, min: 8, max: 12, step: 2.5 };
@@ -783,15 +864,22 @@ function vProgram() {
     html += `<div class="card"><input value="${esc(d.name)}" data-a2="dayName" data-v="${d.id}" style="font-weight:600;font-size:17px">`;
     for (const e of d.ex) {
       html += `<div class="item tap" data-a="editEx" data-v="${d.id}|${e.id}"><div><div class="bold">${esc(e.name)}</div>
-        <div class="hint small">${e.sets} × ${e.min}–${e.max} · шаг ${fmtN(e.step)} кг${e.bw ? ' · свой вес' : ''}${restOf(e) ? ' · отдых ' + fmtSec(restOf(e)) : ''}</div></div><span class="chev">›</span></div>`;
+        <div class="hint small">${e.sets} × ${e.min}–${e.max} · шаг ${fmtN(e.step)} кг${e.bw ? ' · свой вес' : ''}${restOf(e) ? ' · отдых ' + fmtSec(restOf(e)) : ''}${barOf(e) ? ' · гриф ' + fmtN(barOf(e)) : ''}</div>${e.note ? `<div class="note">📝 ${esc(e.note)}</div>` : ''}</div><span class="chev">›</span></div>`;
     }
     html += `<div class="row between"><button class="ghost" data-a="addEx" data-v="${d.id}">+ упражнение</button>
       <button class="ghost danger" data-a="delDay" data-v="${d.id}">Удалить день</button></div></div>`;
   });
   html += `<button class="sec block" data-a="addDay">+ Добавить день</button>
+  <div class="card" style="margin-top:12px"><div class="bold">Блины в зале, кг</div>
+    <div class="hint small">Для подсказки, что вешать на гриф. Через пробел.</div>
+    <input data-a2="plates" value="${esc(platesOf().map(fmtN).join(' '))}" style="margin-top:8px"></div>
   <button class="ghost" data-a="switchTpl" style="margin:12px 4px">Выбрать другую программу</button>` + helpCard();
   return html;
 }
+const BARS = [0, 7, 10, 15, 20];
+const barLabel = b => !b ? 'нет — гантели, тренажёр' : b === 10 ? '10 кг (EZ-гриф)' : b === 20 ? '20 кг (олимпийский)' : fmtN(b) + ' кг';
+const barOpts = b => (BARS.includes(b) ? BARS : [...BARS, b].sort((a, c) => a - c))
+  .map(x => `<option value="${x}"${x === b ? ' selected' : ''}>${barLabel(x)}</option>`).join('');
 const RESTS = [0, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300];
 const restOpts = r => (RESTS.includes(r) ? RESTS : [...RESTS, r].sort((a, b) => a - b))
   .map(s => `<option value="${s}"${s === r ? ' selected' : ''}>${restLabel(s)}</option>`).join('');
@@ -806,6 +894,8 @@ function vEditEx() {
     <div><label class="f">до</label><input id="fMax" inputmode="numeric" value="${e.max}"></div></div>
     <label class="f">Шаг прибавки веса, кг</label><input id="fStep" inputmode="decimal" value="${esc(fmtN(e.step))}">
     <label class="f">Отдых между подходами</label><select id="fRest">${restOpts(restOf(e))}</select>
+    <label class="f">Гриф — для подсказки блинов и разминки</label><select id="fBar">${barOpts(barOf(e))}</select>
+    <label class="f">Заметка — видна в тренировке</label><textarea id="fNote" maxlength="140" placeholder="Например: сиденье на 4, хват чуть шире плеч">${esc(e.note || '')}</textarea>
     <label class="toggle"><input type="checkbox" id="fBw" ${e.bw ? 'checked' : ''}><span>Со своим весом (брусья, подтягивания): вес — дополнительный</span></label>
   </div>
   <button class="block" data-a="saveEx">Сохранить</button>
@@ -829,6 +919,16 @@ const actions = {
   },
   openDay: el => openDay(el.dataset.v),
   restNow: el => startRest(exById(el.dataset.v)),
+  editExW(el) { flushDraft(); actions.editEx(el); },
+  deload(el) {
+    const [id, w] = el.dataset.v.split('|');
+    const rows = st.draft && st.draft.ex[id];
+    if (!rows) return;
+    for (const r of rows) r[0] = fmtN(+w);
+    haptic();
+    scheduleDraftSave();
+    render();
+  },
   addSet(el) {
     const id = el.dataset.v;
     const rows = st.draft.ex[id];
@@ -891,7 +991,7 @@ const actions = {
     go('editex', true);
   },
   addEx(el) {
-    st.edit = { dayId: el.dataset.v, isNew: true, ex: { id: '', name: '', sets: 3, min: 8, max: 12, step: 2.5, bw: false, rest: 90 } };
+    st.edit = { dayId: el.dataset.v, isNew: true, ex: { id: '', name: '', sets: 3, min: 8, max: 12, step: 2.5, bw: false, rest: 90, bar: 0, note: '' } };
     go('editex', true);
   },
   async saveEx() {
@@ -903,6 +1003,8 @@ const actions = {
     const step = parseNum(document.getElementById('fStep').value);
     const bw = document.getElementById('fBw').checked;
     const restSec = Math.max(0, parseInt(document.getElementById('fRest').value, 10) || 0);
+    const bar = Math.max(0, parseNum(document.getElementById('fBar').value) || 0);
+    const note = document.getElementById('fNote').value.trim().slice(0, 140);
     if (!name) return alertBox('Впиши название упражнения.');
     if (sets < 1 || sets > 12) return alertBox('Подходов должно быть от 1 до 12.');
     if (min < 1 || max < min || max > 100) return alertBox('Проверь диапазон повторов: «от» не больше «до».');
@@ -912,10 +1014,10 @@ const actions = {
     if (ed.isNew) {
       let id = hid(name);
       if (day.ex.some(x => x.id === id)) id = id + Date.now().toString(36).slice(-3);
-      day.ex.push({ id, name, sets, min, max, step: round(step), bw, rest: restSec });
+      day.ex.push({ id, name, sets, min, max, step: round(step), bw, rest: restSec, bar, note });
     } else {
       const e = day.ex.find(x => x.id === ed.ex.id);
-      if (e) Object.assign(e, { name, sets, min, max, step: round(step), bw, rest: restSec });
+      if (e) Object.assign(e, { name, sets, min, max, step: round(step), bw, rest: restSec, bar, note });
     }
     await saveProgram();
     back();
@@ -980,6 +1082,8 @@ app.addEventListener('input', ev => {
     }
     const goal = app.querySelector('[data-goal="' + id + '"]');
     if (goal) goal.innerHTML = goalHtml(exById(id));
+    const tools = app.querySelector('[data-tools="' + id + '"]');
+    if (tools) tools.innerHTML = toolsHtml(exById(id));
     scheduleDraftSave();
     refreshClosingGuard();
   } else if (el.dataset.a2 === 'date' && st.draft) {
@@ -993,6 +1097,12 @@ app.addEventListener('change', ev => {
     const d = st.program.days.find(x => x.id === el.dataset.v);
     const v = el.value.trim();
     if (d && v && v !== d.name) { d.name = v; saveProgram(); }
+  } else if (el.dataset.a2 === 'plates') {
+    const list = el.value.split(/[\s;]+/).map(parseNum).filter(x => x != null && x > 0 && x <= 50).map(round);
+    const uniq = [...new Set(list)].sort((a, b) => b - a);
+    st.program.plates = uniq.length ? uniq : PLATES.slice();
+    el.value = platesOf().map(fmtN).join(' ');
+    saveProgram();
   }
 });
 document.addEventListener('visibilitychange', () => {
