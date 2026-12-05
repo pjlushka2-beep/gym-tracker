@@ -1077,7 +1077,12 @@ app.addEventListener('input', ev => {
     }
     if (+j === 1) {
       const filled = !!parseNum(el.value);
-      if (filled && !el.classList.contains('done')) { haptic(); startRest(exById(id)); }
+      if (filled && !el.classList.contains('done')) {
+        // After the exercise's last set there is no rest timer: it's time to move on to the next exercise.
+        const last = +i === rows.length - 1 || rows.every(r => !!parseNum(r[1]));
+        if (last) { haptic('success'); if (rest.on) stopRest(); }
+        else { haptic(); startRest(exById(id)); }
+      }
       el.classList.toggle('done', filled);
     }
     const goal = app.querySelector('[data-goal="' + id + '"]');
